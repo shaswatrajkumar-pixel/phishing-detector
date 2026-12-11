@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07111f">
+  <title>Sentinel // Verified Phishing Detector</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { background: #07111f; color: #dce8f5; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    .panel { background: linear-gradient(145deg, rgba(17,31,50,.96), rgba(10,21,36,.96)); border: 1px solid #20344c; }
+    .muted { color: #8da3bc; }
+    .mono { font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; }
+    .glow { box-shadow: 0 0 30px rgba(34,211,238,.08); }
+    .tab-active { color: #67e8f9; border-bottom: 2px solid #22d3ee; }
+    .score-ring { max-width: 180px; margin: auto; }
+    button:disabled { opacity: .5; cursor: wait; }
+  </style>
+</head>
+<body>
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <header class="flex flex-col lg:flex-row lg:items-center justify-between gap-5 mb-7">
+      <div>
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-cyan-400/10 border border-cyan-300/30 grid place-items-center text-cyan-300 text-xl">◈</div>
+          <div>
+            <p class="text-xs tracking-[.25em] text-cyan-300 uppercase">Sentinel / Threat Intelligence</p>
+            <h1 class="text-2xl sm:text-3xl font-semibold text-white">Verified Phishing Detector</h1>
+          </div>
+        </div>
+        <p class="muted text-sm mt-3">Seven-layer URL analysis with verified feed and optional reputation checks.</p>
+      </div>
+      <div class="panel rounded-xl p-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+        <div class="mr-2">
+          <div class="muted">ACTIVE VERIFIED THREATS</div>
+          <div id="feed-count" class="text-lg font-semibold text-white mono">Loading…</div>
+        </div>
+        <span id="feed-openphish" class="text-slate-400">● OpenPhish</span>
+        <span id="feed-urlhaus" class="text-slate-400">● URLhaus</span>
+        <span id="api-google" class="text-slate-400">● Google API</span>
+        <span id="api-vt" class="text-slate-400">● VirusTotal</span>
+        <button id="refresh-feeds" class="rounded-lg border border-cyan-400/40 px-3 py-2 text-cyan-200 hover:bg-cyan-400/10">Refresh feeds</button>
+      </div>
+    </header>
+
+    <div class="grid xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,.8fr)] gap-5">
+      <section class="panel glow rounded-2xl p-5 sm:p-6">
+        <div class="flex gap-6 border-b border-slate-700/70 mb-5">
+          <button class="scan-tab tab-active pb-3 text-sm font-medium" data-tab="single">Single URL</button>
+          <button class="scan-tab pb-3 text-sm font-medium muted" data-tab="bulk">Bulk scan</button>
+        </div>
+        <form id="single-form">
+          <label for="url-input" class="block text-sm text-slate-300 mb-2">URL to analyze</label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="url-input" type="text" autocomplete="url" spellcheck="false" maxlength="2048"
+              placeholder="https://example.com" required
+              class="flex-1 rounded-xl bg-slate-950/70 border border-slate-700 px-4 py-3 outline-none focus:border-cyan-400 mono text-sm">
+            <button id="scan-button" class="rounded-xl bg-cyan-400 px-6 py-3 font-semibold text-slate-950 hover:bg-cyan-300">Analyze URL</button>
+          </div>
+        </form>
+        <form id="bulk-form" class="hidden">
+          <label for="bulk-input" class="block text-sm text-slate-300 mb-2">Up to 10 URLs (one per line)</label>
+          <textarea id="bulk-input" rows="4" placeholder="https://example.com"
+            class="w-full rounded-xl bg-slate-950/70 border border-slate-700 px-4 py-3 outline-none focus:border-cyan-400 mono text-sm"></textarea>
+          <button id="bulk-button" class="mt-2 rounded-xl bg-cyan-400 px-6 py-3 font-semibold text-slate-950 hover:bg-cyan-300">Analyze batch</button>
+        </form>
+        <div class="mt-5">
+          <div class="text-[11px] tracking-widest text-slate-500 uppercase mb-2">One-click illustrative demos · simulated, not scanned or saved</div>
+          <div class="flex flex-wrap gap-2">
+            <button data-demo="safe" class="demo-button rounded-lg border border-emerald-400/30 text-emerald-300 px-3 py-2 text-xs hover:bg-emerald-400/10">Verified-safe example</button>
+            <button data-demo="brand" class="demo-button rounded-lg border border-amber-400/30 text-amber-300 px-3 py-2 text-xs hover:bg-amber-400/10">Brand spoofing example</button>
+            <button data-demo="ip" class="demo-button rounded-lg border border-rose-400/30 text-rose-300 px-3 py-2 text-xs hover:bg-rose-400/10">IP phishing example</button>
+          </div>
+        </div>
+        <div id="notice" role="status" class="hidden mt-4 rounded-lg border px-4 py-3 text-sm"></div>
+        <div id="bulk-results" class="hidden mt-3 space-y-2"></div>
+      </section>
+
+      <section class="panel rounded-2xl p-5 flex flex-col justify-center">
+        <div class="text-[11px] tracking-widest text-slate-500 uppercase text-center mb-1">Threat score</div>
+        <div class="score-ring relative">
+          <canvas id="score-chart" aria-label="Threat score gauge"></canvas>
+          <div class="absolute inset-0 grid place-items-center pointer-events-none">
+            <div class="text-center"><div id="score-value" class="text-4xl font-semibold text-white">—</div><div class="muted text-xs">/ 100</div></div>
+          </div>
+        </div>
+        <div id="verdict" class="mt-2 text-center font-semibold tracking-wider text-slate-400">Awaiting scan</div>
+        <div id="sources" class="mt-3 flex flex-wrap justify-center gap-2"></div>
+        <p class="text-center text-[11px] muted mt-3">A no-known-threat result is not proof of safety.</p>
+      </section>
+    </div>
+
+    <section class="mt-5">
+      <div class="flex items-end justify-between mb-3">
+        <div><p class="text-[11px] tracking-widest text-slate-500 uppercase">Seven-layer telemetry</p><h2 class="text-lg font-semibold text-white">Technical breakdown</h2></div>
+        <a id="download-report" class="hidden text-sm text-cyan-300 hover:text-cyan-100" href="#">Download report ↓</a>
+      </div>
+      <div id="telemetry" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <article class="panel rounded-xl p-4"><div class="muted text-xs">Threat feeds & APIs</div><div class="text-sm mt-2">Run a scan to see verification results.</div></article>
+        <article class="panel rounded-xl p-4"><div class="muted text-xs">Domain age & DNS</div><div class="text-sm mt-2">WHOIS, A, MX and NS observations.</div></article>
+        <article class="panel rounded-xl p-4"><div class="muted text-xs">SSL / TLS certificate</div><div class="text-sm mt-2">Issuer, names and validity window.</div></article>
+        <article class="panel rounded-xl p-4"><div class="muted text-xs">URL lexical analysis</div><div class="text-sm mt-2">Entropy, host structure and URL indicators.</div></article>
+        <article class="panel rounded-xl p-4"><div class="muted text-xs">HTML / DOM forensics</div><div class="text-sm mt-2">Forms, input fields, frames and scripts.</div></article>
+        <article class="panel rounded-xl p-4"><div class="muted text-xs">ML probability</div><div class="text-sm mt-2">Local RandomForest + GradientBoosting ensemble.</div></article>
+      </div>
+    </section>
+
+    <section class="grid lg:grid-cols-2 gap-5 mt-5">
+      <article class="panel rounded-2xl p-5">
+        <h2 class="font-semibold text-white">Verified evidence & triggers</h2>
+        <div id="evidence" class="mt-3 text-sm muted">Evidence will appear after analysis.</div>
+      </article>
+      <article class="panel rounded-2xl p-5">
+        <h2 class="font-semibold text-white">Redirect chain</h2>
+        <ol id="redirect-chain" class="mt-3 space-y-2 text-sm muted"><li>Awaiting scan</li></ol>
+      </article>
+    </section>
+
+    <section class="panel rounded-2xl p-5 mt-5">
+      <div class="flex justify-between items-center mb-4"><div><p class="text-[11px] tracking-widest text-slate-500 uppercase">SQLite persistence</p><h2 class="font-semibold text-white">Recent scan history</h2></div><button id="reload-history" class="text-sm text-cyan-300">Reload</button></div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm min-w-[620px]"><thead class="text-xs uppercase text-slate-500 border-b border-slate-700"><tr><th class="py-3 pr-4">URL</th><th class="py-3 pr-4">Verdict</th><th class="py-3 pr-4">Score</th><th class="py-3 pr-4">Time</th><th class="py-3">Report</th></tr></thead><tbody id="history-body"><tr><td colspan="5" class="py-5 muted">Loading history…</td></tr></tbody></table>
+      </div>
+    </section>
+    <footer class="mt-6 text-xs muted leading-relaxed">
+      Scanning is limited to public HTTP(S) hosts. Private, local and reserved destinations are blocked. API keys may send scanned URLs to their respective providers; see README for details. Reputation checks and ML scores can be incomplete or incorrect.
+    </footer>
+  </main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const notice = $("notice");
+  let scoreChart;
+  const escapeVerdictColor = (verdict) => (verdict === "VERIFIED PHISHING" || verdict === "VERIFIED MALICIOUS") ? "text-rose-300" : verdict === "SUSPICIOUS" ? "text-amber-300" : "text-emerald-300";
+  function showNotice(message, error = false) {
+    notice.textContent = message;
+    notice.className = `mt-4 rounded-lg border px-4 py-3 text-sm whitespace-pre-wrap break-words ${error ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : "border-cyan-500/30 bg-cyan-500/10 text-cyan-100"}`;
+  }
+  function setLoading(button, loading, text) {
+    button.disabled = loading;
+    if (loading) { button.dataset.label = button.textContent; button.textContent = text; }
+    else { button.textContent = button.dataset.label || text; }
+  }
+  function formatTime(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+  }
+  function pill(text, tone = "cyan") {
+    const node = document.createElement("span");
+    const colors = {cyan:"border-cyan-400/30 text-cyan-200 bg-cyan-400/5", rose:"border-rose-400/30 text-rose-200 bg-rose-400/5", amber:"border-amber-400/30 text-amber-200 bg-amber-400/5", green:"border-emerald-400/30 text-emerald-200 bg-emerald-400/5"};
+    node.className = `rounded-full border px-2.5 py-1 text-[11px] ${colors[tone] || colors.cyan}`;
+    node.textContent = text;
+    return node;
+  }
+  function card(title, lines) {
+    const article = document.createElement("article");
+    article.className = "panel rounded-xl p-4 min-h-28";
+    const heading = document.createElement("div");
+    heading.className = "muted text-xs";
+    heading.textContent = title;
+    article.append(heading);
+    const body = document.createElement("div");
+    body.className = "mt-2 space-y-1 text-sm break-words";
+    (lines.length ? lines : ["No data returned."]).forEach((line) => {
+      const row = document.createElement("div");
+      row.textContent = line;
+      body.append(row);
+    });
+    article.append(body);
+    return article;
+  }
+  function renderResult(result, simulated = false) {
+    const score = Math.max(0, Math.min(100, Number(result.threat_score) || 0));
+    $("score-value").textContent = String(score);
+    $("verdict").textContent = simulated ? `SIMULATED · ${result.verdict}` : result.verdict;
+    $("verdict").className = `mt-2 text-center font-semibold tracking-wider ${escapeVerdictColor(result.verdict)}`;
+    if (scoreChart) scoreChart.destroy();
+    scoreChart = new Chart($("score-chart"), {
+      type: "doughnut",
+      data: { datasets: [{ data: [score, 100-score], backgroundColor: [score >= 65 ? "#fb7185" : score >= 35 ? "#fbbf24" : "#34d399", "#1e293b"], borderWidth: 0, circumference: 270, rotation: 225, cutout: "82%", borderRadius: 8 }] },
+      options: { responsive: true, maintainAspectRatio: true, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+    });
+    const sources = $("sources");
+    sources.replaceChildren();
+    (result.verification_sources || []).forEach((source) => sources.append(pill(source, "rose")));
+    if (simulated) sources.append(pill("Illustrative only", "amber"));
+
+    const layers = result.layers || {};
+    const feeds = layers.threat_feeds || {};
+    const apis = layers.apis || {};
+    const dns = (layers.domain || {}).dns || {};
+    const whois = (layers.domain || {}).whois || {};
+    const tls = layers.tls || {};
+    const dom = layers.dom || {};
+    const lexical = layers.lexical || {};
+    const ml = layers.ml || {};
+    const details = [
+      card("Threat feeds & APIs", [
+        `Feed match: ${(feeds.matches || []).length ? "YES" : "No match"}`,
+        `Google Safe Browsing: ${apis.google_safe_browsing?.checked ? (apis.google_safe_browsing.matches?.length ? `${apis.google_safe_browsing.matches.length} match(es)` : "No match") : "Not checked"}`,
+        `VirusTotal: ${apis.virustotal?.stats ? `${apis.virustotal.stats.malicious || 0}/${Object.values(apis.virustotal.stats).reduce((a,b)=>a+b,0)} malicious` : "Not available"}`
+      ]),
+      card("Domain age & DNS", [
+        `Age: ${whois.age_days == null ? whois.status || "Unavailable" : `${whois.age_days} days`}`,
+        `A: ${(dns.a || []).join(", ") || "—"}`, `MX: ${(dns.mx || []).join(", ") || "—"}`, `NS: ${(dns.ns || []).join(", ") || "—"}`
+      ]),
+      card("SSL / TLS certificate", [
+        `Valid: ${tls.valid == null ? "Not checked" : tls.valid ? "Yes" : "No"}`,
+        `Issuer: ${tls.issuer || tls.reason || tls.error || "Unavailable"}`,
+        `Subject CN: ${tls.subject_cn || "—"}`, `Expires: ${tls.not_after ? formatTime(tls.not_after) : "—"}`
+      ]),
+      card("URL lexical analysis", [`${(lexical.flags || []).length} indicator(s)`, ...((lexical.flags || []).slice(0,3))]),
+      card("HTML / DOM forensics", [
+        `Fetched: ${dom.fetched ? "Yes" : "No"}`, `Password inputs: ${dom.password_inputs || 0}`,
+        `Payment inputs: ${dom.payment_inputs || 0}`, `External forms: ${(dom.external_forms || []).length}`,
+        `Hidden iframes: ${dom.hidden_iframes || 0}`, `Obfuscation: ${(dom.obfuscated_js || []).join(", ") || "None"}`
+      ]),
+      card("ML probability", [
+        `Pattern score: ${ml.percent == null ? "Not run" : `${ml.percent}%`}`,
+        `Ensemble: ${ml.model || "Local RandomForest + GradientBoosting"}`,
+        "Heuristic estimate, not a verified finding."
+      ])
+    ];
+    $("telemetry").replaceChildren(...details);
+
+    const evidence = $("evidence");
+    evidence.replaceChildren();
+    if (!(result.evidence || []).length) {
+      evidence.textContent = "No specific threat indicators observed in the available checks.";
+      evidence.className = "mt-3 text-sm text-emerald-200";
+    } else {
+      evidence.className = "mt-3 space-y-2";
+      result.evidence.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "rounded-lg border border-slate-700 bg-slate-950/30 p-3";
+        const label = document.createElement("span");
+        label.className = "text-[10px] uppercase tracking-wider text-cyan-300 mr-2";
+        label.textContent = `${item.severity || "info"} · ${item.layer || "analysis"}`;
+        const message = document.createElement("span");
+        message.className = "text-sm text-slate-200";
+        message.textContent = item.message || "";
+        row.append(label, message);
+        evidence.append(row);
+      });
+    }
+
+    const chain = $("redirect-chain");
+    chain.replaceChildren();
+    (result.redirect_chain || []).forEach((url, index) => {
+      const item = document.createElement("li");
+      item.className = "flex gap-3";
+      const number = document.createElement("span");
+      number.className = "text-cyan-400 mono";
+      number.textContent = String(index + 1).padStart(2, "0");
+      const value = document.createElement("span");
+      value.className = "break-all text-slate-200";
+      value.textContent = url;
+      item.append(number, value);
+      chain.append(item);
+    });
+    if (!result.redirect_chain?.length) {
+      const item = document.createElement("li"); item.textContent = "No redirect data."; chain.append(item);
+    }
+    const download = $("download-report");
+    if (result.scan_id && !simulated) {
+      download.href = `/api/export/${encodeURIComponent(result.scan_id)}`;
+      download.classList.remove("hidden");
+    } else download.classList.add("hidden");
+  }
+  async function loadStatus() {
+    try {
+      const status = await (await fetch("/api/status")).json();
+      const feeds = status.feeds || {};
+      $("feed-count").textContent = Number(feeds.active_verified_threats || 0).toLocaleString();
+      $("feed-openphish").textContent = `${feeds.openphish?.fetched_at ? "● OpenPhish Active" : "○ OpenPhish Pending"}`;
+      const urlhausReady = Boolean(feeds.urlhaus?.fetched_at);
+      $("feed-urlhaus").textContent = urlhausReady ? "● URLhaus Active" : status.apis?.urlhaus_auth_key ? "○ URLhaus Pending" : "○ URLhaus Key Required";
+      $("feed-urlhaus").title = feeds.urlhaus?.last_error || "URLhaus tracks malware URLs and requires an abuse.ch Auth-Key.";
+      $("feed-openphish").className = feeds.openphish?.fetched_at ? "text-emerald-300" : "text-slate-400";
+      $("feed-urlhaus").className = feeds.urlhaus?.fetched_at ? "text-emerald-300" : "text-slate-400";
+      $("api-google").className = status.apis?.google_safe_browsing ? "text-emerald-300" : "text-slate-400";
+      $("api-vt").className = status.apis?.virustotal ? "text-emerald-300" : "text-slate-400";
+      $("api-google").textContent = `${status.apis?.google_safe_browsing ? "●" : "○"} Google API`;
+      $("api-vt").textContent = `${status.apis?.virustotal ? "●" : "○"} VirusTotal`;
+    } catch { $("feed-count").textContent = "Unavailable"; }
+  }
+  async function loadHistory() {
+    const body = $("history-body");
+    try {
+      const payload = await (await fetch("/api/history")).json();
+      body.replaceChildren();
+      if (!payload.scans?.length) {
+        const row = document.createElement("tr"); const cell = document.createElement("td");
+        cell.colSpan = 5; cell.className = "py-5 muted"; cell.textContent = "No saved scans yet.";
+        row.append(cell); body.append(row); return;
+      }
+      payload.scans.forEach((scan) => {
+        const row = document.createElement("tr"); row.className = "border-b border-slate-800/80";
+        const values = [scan.url, scan.verdict, `${scan.threat_score}/100`, formatTime(scan.scanned_at)];
+        values.forEach((value, index) => {
+          const cell = document.createElement("td"); cell.className = "py-3 pr-4 max-w-xs truncate";
+          cell.textContent = value; if (index === 1) cell.classList.add(scan.verified ? "text-rose-300" : "text-slate-200");
+          row.append(cell);
+        });
+        const reportCell = document.createElement("td"); reportCell.className = "py-3";
+        const link = document.createElement("a"); link.href = `/api/export/${encodeURIComponent(scan.scan_id)}`;
+        link.className = "text-cyan-300"; link.textContent = "JSON";
+        reportCell.append(link); row.append(reportCell); body.append(row);
+      });
+    } catch { body.textContent = "History could not be loaded."; }
+  }
+
+  $("single-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("scan-button"); setLoading(button, true, "Analyzing…");
+    notice.classList.remove("hidden");
+    try {
+      const response = await fetch("/api/scan", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({url:$("url-input").value})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Scan request failed.");
+      renderResult(data);
+      showNotice("Scan complete and saved to local history.");
+      await loadHistory();
+    } catch (error) { showNotice(error.message || "Unable to scan URL.", true); }
+    finally { setLoading(button, false, "Analyze URL"); }
+  });
+  $("bulk-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const urls = $("bulk-input").value.split(/\r?\n/).map((value)=>value.trim()).filter(Boolean);
+    if (!urls.length || urls.length > 10) { notice.classList.remove("hidden"); showNotice("Enter between 1 and 10 URLs.", true); return; }
+    const button = $("bulk-button"); setLoading(button, true, "Analyzing batch…"); notice.classList.remove("hidden");
+    try {
+      const response = await fetch("/api/bulk-scan", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({urls})});
+      const data = await response.json();
+      if (!response.ok) {
+        const detail = Array.isArray(data.detail)
+          ? data.detail.map((item) => `${(item.loc || []).join(".")}: ${item.msg}`).join("; ")
+          : data.detail;
+        throw new Error(detail || "Bulk scan failed.");
+      }
+      const successful = data.results.find((item)=>item.scan_id);
+      if (successful) renderResult(successful);
+      const batch = $("bulk-results"); batch.replaceChildren(); batch.classList.remove("hidden");
+      data.results.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-950/30 p-3 text-sm";
+        const summary = document.createElement("div");
+        summary.className = "min-w-0";
+        const address = document.createElement("div"); address.className = "mono break-all text-slate-200"; address.textContent = item.url || "Invalid input";
+        const outcome = document.createElement("div"); outcome.className = item.error ? "text-rose-300 text-xs mt-1" : "text-cyan-200 text-xs mt-1";
+        outcome.textContent = item.error
+          ? `HTTP ${item.status_code || "error"} · ${item.error}`
+          : item.scan_id ? `${item.verdict} · ${item.threat_score}/100` : "No scan result was returned.";
+        summary.append(address, outcome); row.append(summary);
+        if (item.scan_id) {
+          const link = document.createElement("a"); link.href = `/api/export/${encodeURIComponent(item.scan_id)}`;
+          link.className = "shrink-0 text-cyan-300"; link.textContent = "JSON report"; row.append(link);
+        }
+        batch.append(row);
+      });
+      const failures = data.results.filter((item) => item.error || !item.scan_id);
+      const reasons = failures.map((item) => `${item.url || "Invalid URL"} [HTTP ${item.status_code || "error"}]: ${item.error || "No scan result was returned."}`);
+      showNotice(
+        `Batch complete: ${data.successful} successful, ${data.failed} rejected or failed.${reasons.length ? ` Reasons: ${reasons.join(" | ")}` : ""}`,
+        failures.length > 0
+      );
+      await loadHistory();
+    } catch (error) { showNotice(error.message || "Unable to scan batch.", true); }
+    finally { setLoading(button, false, "Analyze batch"); }
+  });
+  document.querySelectorAll(".scan-tab").forEach((tab) => tab.addEventListener("click", () => {
+    document.querySelectorAll(".scan-tab").forEach((item)=>item.classList.remove("tab-active"));
+    tab.classList.add("tab-active");
+    const bulk = tab.dataset.tab === "bulk";
+    $("single-form").classList.toggle("hidden", bulk); $("bulk-form").classList.toggle("hidden", !bulk);
+  }));
+  $("refresh-feeds").addEventListener("click", async () => {
+    const button = $("refresh-feeds"); setLoading(button, true, "Refreshing…");
+    try {
+      const response = await fetch("/api/refresh-feeds", {method:"POST"});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Feed refresh failed.");
+      showNotice(`Feed refresh finished. ${Number(data.active_verified_threats || 0).toLocaleString()} active feed URLs cached.`);
+      notice.classList.remove("hidden"); await loadStatus();
+    } catch (error) { notice.classList.remove("hidden"); showNotice(error.message, true); }
+    finally { setLoading(button, false, "Refresh feeds"); }
+  });
+  $("reload-history").addEventListener("click", loadHistory);
+
+  const demoSamples = {
+    safe: {url:"https://www.example.com/", verdict:"NO KNOWN THREAT", threat_score:3, verification_sources:[], redirect_chain:["https://www.example.com/"], evidence:[], layers:{threat_feeds:{matches:[]},apis:{},domain:{dns:{a:["93.184.216.34"],mx:[],ns:[]},whois:{status:"illustrative"}},tls:{valid:true,issuer:"Example CA",subject_cn:"www.example.com"},lexical:{flags:[]},dom:{fetched:true,password_inputs:0,payment_inputs:0,external_forms:[],hidden_iframes:0,obfuscated_js:[]},ml:{percent:2,model:"Illustrative local ensemble"}}},
+    brand: {url:"https://paypal-login.example/", verdict:"SUSPICIOUS", threat_score:72, verification_sources:[], redirect_chain:["https://paypal-login.example/"], evidence:[{severity:"high",layer:"Brand spoofing",message:"Brand-like hostname contains 'paypal' but is not on paypal.com."},{severity:"medium",layer:"ML classifier",message:"Illustrative pattern score."}], layers:{threat_feeds:{matches:[]},apis:{},domain:{dns:{a:[],mx:[],ns:[]},whois:{status:"illustrative"}},tls:{valid:false,error:"Illustrative only"},lexical:{flags:["Uses a lookalike login-themed hostname."]},dom:{fetched:false},ml:{percent:72,model:"Illustrative local ensemble"}}},
+    ip: {url:"http://198.51.100.24/signin", verdict:"SUSPICIOUS", threat_score:68, verification_sources:[], redirect_chain:["http://198.51.100.24/signin"], evidence:[{severity:"medium",layer:"URL lexical analysis",message:"Uses an IP address instead of a domain name."},{severity:"medium",layer:"TLS certificate",message:"Target URL uses unencrypted HTTP."}], layers:{threat_feeds:{matches:[]},apis:{},domain:{dns:{a:["198.51.100.24"],mx:[],ns:[]},whois:{status:"not_applicable_ip"}},tls:{valid:false,reason:"Illustrative HTTP example"},lexical:{flags:["Uses an IP address instead of a domain name."]},dom:{fetched:false},ml:{percent:68,model:"Illustrative local ensemble"}}}
+  };
+  document.querySelectorAll(".demo-button").forEach((button) => button.addEventListener("click", () => {
+    const sample = demoSamples[button.dataset.demo];
+    $("url-input").value = sample.url;
+    renderResult(sample, true);
+    notice.classList.remove("hidden");
+    showNotice("Illustrative demo only. No network request was made and this result was not saved.");
+  }));
+  loadStatus(); loadHistory();
+})();
+</script>
+</body>
+</html>
